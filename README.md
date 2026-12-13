@@ -1,6 +1,6 @@
 # AOT3 Streaming Fix V2
 
-An unofficial, one-session launcher for **Attack on Titan 3 / A.O.T. 3** on Steam. It targets delayed scenery when you turn the camera back toward a wall or building.
+An unofficial Steam launcher for **Attack on Titan 3 / A.O.T. 3**. It targets a specific kind of pop-in. You stand still, turn away from a building, then turn back and wait several seconds for an entire wall to reappear.
 
 **[Download AOT3-Streaming-Fix.exe](https://github.com/stmSi/aot3-streaming-fix/releases/download/v2.0.0-beta.1/AOT3-Streaming-Fix.exe)** · [Release notes and SHA-256](https://github.com/stmSi/aot3-streaming-fix/releases/tag/v2.0.0-beta.1)
 
@@ -17,15 +17,37 @@ An unofficial, one-session launcher for **Attack on Titan 3 / A.O.T. 3** on Stea
 2. **Double-click the EXE** whenever you want to play with the fix. It finds the Steam library, checks the game and starts it for you. Keep the launcher open until it says **ACTIVE** and closes automatically.
 3. Quit normally when finished. Start from Steam next time for the original behavior. To remove the launcher, delete the downloaded EXE.
 
-No installer, Python, admin rights or account credentials are required. The launcher is unsigned. Check the SHA-256 against the release or build from source if you prefer. Leave Windows security protections enabled.
+No installer, Python or admin rights required. The launcher applies the fix in memory for one session and leaves the game executable, DLLs and saves untouched. The EXE is unsigned. Check its SHA-256 against the release or build from source.
 
-## What changes
+## Why scenery can return late
 
-- The 6 GB streaming cache ceiling rises from 1,757 MiB to 2,510 MiB, an extra **753 MiB**. This can help keep more scenery available but leaves less VRAM for other graphics settings.
-- The streaming worker submits at 32-request boundaries. It updates the count of outstanding requests atomically and briefly pauses when a retry makes no progress.
-- Your selected texture quality stays in effect. The launcher applies changes to the newly started game in memory. It never edits the installed executable, moves DLLs or accesses saves.
+In Chapter 2's Ruins Cavern, the wall above the stairs still took **over three seconds** to return after we enlarged the streaming cache. The cache determines how much data can stay available. How quickly missing data returns also depends on how fast the game processes requests. Under heavy load, all 128 slots for tracking GPU work were occupied about 70% of the time.
 
-**Beta status** — The original V2 profile improved camera turns on an RTX 4050 Laptop 6 GB. The standalone launcher matches that profile in offline tests. It has not completed a fresh in-game launch test. Results vary by scene and hardware. There is no established FPS gain or reduction in save loading time. Crashes, stutter or visual glitches are possible. Use for single-player only.
+### What V2 changes
+
+| Problem observed in build 26917873 | How V2 addresses it |
+| --- | --- |
+| **Cache pressure.** The 6 GB preset filled all 28,112 cache slots. In one half-second interval, 5,224 slots changed. | Raises the ceiling from 1,757 to 2,510 MiB (40,160 slots). Keeping more data available can use up to **753 MiB of extra VRAM**. Texture quality stays unchanged. |
+| **Lost queue updates.** A thread finishing a request could overwrite another thread's increment, making an occupied slot look free. | Records each GPU completion marker before counting it. Both threads use atomic updates so finishing one request preserves concurrent additions. |
+| **Large batches.** During long bursts, the game could delay tracking completion of earlier requests until the batch ended. | Submits work at 32-request boundaries so the game can reclaim slots sooner. The 128-slot limit and GPU completion checks stay in place. |
+| **Repeated retries.** The worker could immediately retry the same blocked request while waiting for the GPU. | After releasing its locks, the worker executes 256 CPU pause instructions only if work remains and the queue hasn't advanced. |
+
+### What the tests showed
+
+On an RTX 4050 Laptop 6 GB, we compared periods with **more than 10,000 requests waiting**. All three runs used the same 2,510 MiB cache.
+
+| Queue behavior | Requests processed per second | Time all 128 slots were full |
+| --- | ---: | ---: |
+| Original queue, first run | 931 | 68% |
+| Original queue, second run | 973 | 70% |
+| Atomic updates and 32-request batches, before retry pacing | 1,453 | 69% |
+
+The patched queue processed more requests while spending about as much time full. Camera routes varied, so these figures cannot predict how much sooner a specific wall will appear.
+
+- **Queue accuracy.** In the second run, the reported count disagreed with the queue positions by one for 42.85 seconds. An offline test reproduced a lost update. The patched code passed that test, and the count agreed in all 30,501 samples of the patched run.
+- **Retry pacing.** With the queue nearly empty, the GPU signal counter advanced about 505,000 times per second before pacing and 25,000–46,000 times per second in two paced runs. All three processed about 60 requests per second. This shows less repeated signaling. Completion times varied across scenes.
+
+**Beta status.** The player reported smoother camera turns. We verified the standalone EXE launched the game with all four changes active on this laptop. We haven't measured an FPS gain or faster save loads. Use for single-player only. Crashes, stutter or visual glitches are possible.
 
 ## If it stops
 
